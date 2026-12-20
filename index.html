@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="lt">
+<head>
+<meta charset="utf-8">
+<title>Ventiliatoriaus valdymas</title>
+<meta name="aprašymas" content="Ventiliatoriaus valdymo skydelis per Bluetooth. Prisijungi prie ESP32, matai temperatūrą, drėgmę ir dabartinį greitį, keiti režimą (potenciometras, automatika, telefonas), greitį ir temperatūros slenkstį. Šviesus ir tamsus apipavidalinimas, panašus į išmaniojo namo valdymo programėlę.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#e4eaed;--panel:#f5f8f9;--ink:#15232b;--mute:#566772;--line:#c7d2d8;--accent:#0b7f93;--on-accent:#fff;--warn:#a84d08;--track:#d2dce1;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1519;--panel:#172027;--ink:#e6eef2;--mute:#92a3ae;--line:#2a3740;--accent:#3cc3d8;--on-accent:#06222a;--warn:#f0a35e;--track:#27343c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e1519;--panel:#172027;--ink:#e6eef2;--mute:#92a3ae;--line:#2a3740;--accent:#3cc3d8;--on-accent:#06222a;--warn:#f0a35e;--track:#27343c;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Avenir Next","Segoe UI",system-ui,sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:480px;margin:0 auto;padding:20px 18px 40px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+h1{font-size:1.5rem;margin:0;letter-spacing:-.01em}
+h2{font-size:1rem;margin:0 0 10px}
+.pill{font-size:.85rem;padding:4px 10px;border:1px solid var(--line);border-radius:99px;color:var(--mute);white-space:nowrap}
+.pill[data-s="on"]{color:var(--accent);border-color:var(--accent)}
+.pill[data-s="busy"]{color:var(--warn);border-color:var(--warn)}
+button{font:inherit;color:var(--ink);cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.primary{width:100%;min-height:52px;border:0;border-radius:14px;background:var(--accent);color:var(--on-accent);font-weight:600;margin:16px 0 6px}
+#msg{min-height:1.4em;color:var(--warn);font-size:.9rem;margin:4px 0 8px}
+#panel{transition:opacity .2s}
+#panel[inert]{opacity:.45}
+.gauge svg{display:block;width:100%;max-width:290px;margin:0 auto}
+.track,.val{fill:none;stroke-width:14;stroke-linecap:round;transform:rotate(135deg);transform-origin:100px 100px}
+.track{stroke:var(--track);stroke-dasharray:377 503}
+.val{stroke:var(--accent);stroke-dasharray:0 503;transition:stroke-dasharray .5s ease,opacity .3s}
+.val.off{stroke:var(--mute)}
+#pct{font-size:50px;font-weight:650;fill:var(--ink);font-variant-numeric:tabular-nums}
+.unit{font-size:20px;fill:var(--mute)}
+#cap{font-size:11.5px;fill:var(--mute)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:6px 0 20px}
+.stats div{background:var(--panel);padding:12px 8px;text-align:center}
+.stats dt{font-size:.8rem;color:var(--mute)}
+.stats dd{margin:2px 0 0;font-size:1.15rem;font-weight:600;font-variant-numeric:tabular-nums}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+.hint{font-size:.88rem;color:var(--mute);margin:10px 0 0}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;background:var(--track);padding:4px;border-radius:10px}
+.seg button{min-height:46px;border:0;border-radius:7px;background:transparent;font-size:.92rem}
+.seg button[aria-checked="true"]{background:var(--panel);box-shadow:0 0 0 2px var(--accent);font-weight:600}
+.row{display:flex;justify-content:space-between;align-items:baseline}
+.row output{font-size:1.2rem;font-weight:600;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:38px;accent-color:var(--accent);margin:4px 0}
+.chips{display:flex;gap:8px;margin-top:6px}
+.chips button{flex:1;min-height:44px;border:1px solid var(--line);border-radius:8px;background:transparent}
+@media (prefers-reduced-motion:reduce){.val,#panel{transition:none}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Ventiliatorius</h1>
+    <span id="pill" class="pill" data-s="off">Neprijungta</span>
+  </header>
+  <button id="conn" class="primary" type="button">Jungtis per Bluetooth</button>
+  <p id="msg" role="status"></p>
+
+  <div id="panel" inert>
+    <section class="gauge" aria-label="Dabartinis greitis">
+      <svg viewBox="0 0 200 200" role="img" aria-label="Greičio matuoklis">
+        <circle class="track" cx="100" cy="100" r="80"/>
+        <circle id="arc" class="val" cx="100" cy="100" r="80"/>
+        <text id="pct" x="96" y="106" text-anchor="middle">—</text>
+        <text class="unit" x="150" y="106">%</text>
+        <text id="cap" x="100" y="132" text-anchor="middle">dabartinis greitis</text>
+      </svg>
+    </section>
+
+    <dl class="stats">
+      <div><dt>Temperatūra</dt><dd id="tmp">—</dd></div>
+      <div><dt>Drėgmė</dt><dd id="hum">—</dd></div>
+      <div><dt>Jungiklis</dt><dd id="sw">—</dd></div>
+    </dl>
+
+    <section class="card">
+      <h2>Režimas</h2>
+      <div class="seg" role="radiogroup" aria-label="Režimas">
+        <button type="button" role="radio" aria-checked="false" data-m="0">Potenciometras</button>
+        <button type="button" role="radio" aria-checked="false" data-m="1">Automatika</button>
+        <button type="button" role="radio" aria-checked="false" data-m="2">Telefonas</button>
+      </div>
+      <p class="hint" id="modeHint">Pasirink režimą.</p>
+    </section>
+
+    <section class="card">
+      <div class="row"><h2>Greitis iš telefono</h2><output id="spdOut">0 %</output></div>
+      <input id="spd" type="range" min="0" max="100" step="1" value="0" aria-label="Greitis procentais">
+      <div class="chips">
+        <button type="button" data-v="0">Stop</button>
+        <button type="button" data-v="25">25</button>
+        <button type="button" data-v="50">50</button>
+        <button type="button" data-v="75">75</button>
+        <button type="button" data-v="100">100</button>
+      </div>
+      <p class="hint">Pajudinus slankiklį įsijungia režimas Telefonas.</p>
+    </section>
+
+    <section class="card">
+      <div class="row"><h2>Automatikos slenkstis</h2><output id="thrOut">28 °C</output></div>
+      <input id="thr" type="range" min="20" max="40" step="1" value="28" aria-label="Temperatūros slenkstis">
+      <p class="hint">Ventiliatorius įsijungia, kai temperatūra pasiekia šią reikšmę. Pasukus potenciometrą, jis vėl perima slenksčio valdymą.</p>
+    </section>
+  </div>
+</main>
+
+<script>
+const SVC = "7a1f0001-3c2b-4e5a-9d10-5b6c7d8e9f00";
+const CMD = "7a1f0002-3c2b-4e5a-9d10-5b6c7d8e9f00";
+const STA = "7a1f0003-3c2b-4e5a-9d10-5b6c7d8e9f00";
+const HINTS = [
+  "Greitį nustato potenciometras ant dėžutės.",
+  "Greitis auga, kai temperatūra pasiekia slenkstį.",
+  "Greitį nustato slankiklis. Nutrūkus ryšiui grįžtama prie potenciometro."
+];
+const $ = id => document.getElementById(id);
+const enc = new TextEncoder(), dec = new TextDecoder();
+let dev = null, cmdC = null, staC = null, mode = -1, chain = Promise.resolve(), thrTouch = 0;
+
+function msg(t) { $("msg").textContent = t || ""; }
+function setConn(s, t) {
+  $("pill").dataset.s = s; $("pill").textContent = t;
+  $("panel").inert = s !== "on";
+  $("conn").hidden = s === "on";
+  $("conn").textContent = dev ? "Jungtis iš naujo" : "Jungtis per Bluetooth";
+}
+function send(t) {
+  if (!cmdC) return chain;
+  const d = enc.encode(t);
+  chain = chain.then(() => cmdC.writeValueWithoutResponse ? cmdC.writeValueWithoutResponse(d) : cmdC.writeValue(d))
+    .catch(e => msg("Komanda nepasiųsta: " + e.message));
+  return chain;
+}
+function setMode(n) {
+  mode = n;
+  document.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-checked", String(+b.dataset.m === n)));
+  $("modeHint").textContent = HINTS[n] || "";
+}
+function parse(t) {
+  const m = /T:(\S+)\s+H:(\S+)\s+SPD:(\d+)%\s+MODE:(\d)\s+SW:(\d)\s+THR:(\d+)/.exec(t);
+  if (!m) return;
+  const spd = +m[3], on = m[5] === "1";
+  $("pct").textContent = spd;
+  const arc = $("arc");
+  arc.style.strokeDasharray = (3.77 * spd) + " 503";
+  arc.style.opacity = spd ? 1 : 0;
+  arc.classList.toggle("off", !on);
+  $("cap").textContent = on ? "dabartinis greitis" : "fizinis jungiklis išjungtas";
+  $("tmp").textContent = m[1] === "--" ? "—" : m[1] + " °C";
+  $("hum").textContent = m[2] === "--" ? "—" : m[2] + " %";
+  $("sw").textContent = on ? "Įjungtas" : "Išjungtas";
+  $("sw").style.color = on ? "var(--accent)" : "var(--warn)";
+  setMode(+m[4]);
+  if (Date.now() - thrTouch > 3000) { $("thr").value = m[6]; $("thrOut").textContent = m[6] + " °C"; }
+}
+async function attach() {
+  setConn("busy", "Jungiamasi…");
+  const s = await dev.gatt.connect();
+  const svc = await s.getPrimaryService(SVC);
+  cmdC = await svc.getCharacteristic(CMD);
+  staC = await svc.getCharacteristic(STA);
+  staC.addEventListener("characteristicvaluechanged", e => parse(dec.decode(e.target.value)));
+  await staC.startNotifications();
+  parse(dec.decode(await staC.readValue()));
+  msg("");
+  setConn("on", "Prisijungta");
+}
+async function connect() {
+  if (!navigator.bluetooth) {
+    msg("Ši naršyklė nepalaiko Web Bluetooth. iPhone telefone atidaryk puslapį naršyklėje Bluefy.");
+    return;
+  }
+  try {
+    if (dev) {
+      try { await attach(); return; } catch (e) { dev = null; }
+    }
+    dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }], optionalServices: [SVC] });
+    dev.addEventListener("gattserverdisconnected", () => {
+      const was = mode;
+      cmdC = staC = null;
+      setConn("off", "Ryšys nutrūko");
+      msg(was === 2 ? "Ryšys nutrūko. ESP32 grįžo prie potenciometro." : "Ryšys nutrūko.");
+    });
+    await attach();
+  } catch (e) {
+    dev = e.name === "NotFoundError" ? null : dev;
+    setConn("off", "Neprijungta");
+    if (e.name !== "NotFoundError") msg("Nepavyko prisijungti: " + e.message);
+  }
+}
+
+document.querySelectorAll(".seg button").forEach(b => b.addEventListener("click", () => {
+  const n = +b.dataset.m; setMode(n); send("M" + n);
+}));
+
+let spTimer = null, spLast = -1;
+function toPhone() { if (mode !== 2) { setMode(2); send("M2"); } }
+$("spd").addEventListener("input", e => {
+  const v = +e.target.value; $("spdOut").textContent = v + " %"; toPhone();
+  if (!spTimer) spTimer = setTimeout(() => {
+    spTimer = null; const x = +$("spd").value;
+    if (x !== spLast) { spLast = x; send("S" + x); }
+  }, 120);
+});
+$("spd").addEventListener("change", e => { spLast = +e.target.value; send("S" + spLast); });
+document.querySelectorAll(".chips button").forEach(b => b.addEventListener("click", () => {
+  const v = +b.dataset.v; $("spd").value = v; $("spdOut").textContent = v + " %";
+  toPhone(); spLast = v; send("S" + v);
+}));
+
+let thrTimer = null;
+$("thr").addEventListener("input", e => {
+  thrTouch = Date.now(); $("thrOut").textContent = e.target.value + " °C";
+  if (!thrTimer) thrTimer = setTimeout(() => { thrTimer = null; send("T" + $("thr").value); }, 150);
+});
+$("thr").addEventListener("change", e => { thrTouch = Date.now(); send("T" + e.target.value); });
+
+$("conn").addEventListener("click", connect);
+if (!navigator.bluetooth) msg("Ši naršyklė nepalaiko Web Bluetooth. iPhone telefone atidaryk puslapį naršyklėje Bluefy.");
+setConn("off", "Neprijungta");
+</script>
+</body>
+</html>
